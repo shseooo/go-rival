@@ -25,13 +25,19 @@
   <aside>
     <header>
       <h1>맞수 바둑</h1>
-      <div class="level">
+      <div class="level" id="levelBox">
         <span id="levelText"></span>
         <div id="ladder" role="img"></div>
         <span id="record"></span>
       </div>
     </header>
-    <section class="note" aria-labelledby="noteTitle">
+    <nav id="tabs" aria-label="메뉴">
+      <button type="button" data-tab="play">대국</button>
+      <button type="button" data-tab="basics">기초 배우기</button>
+      <button type="button" data-tab="joseki">정석</button>
+    </nav>
+    <section id="course" hidden><h2 id="courseTitle"></h2><p id="courseIntro"></p><ol id="lessons"></ol></section>
+    <section class="note" id="noteBox" aria-labelledby="noteTitle">
       <h2 id="noteTitle"></h2>
       <div id="note"></div>
     </section>

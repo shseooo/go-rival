@@ -5,6 +5,7 @@
 - `public/js/board.js` 규칙, 계가, 대칭
 - `public/js/mcts.js` MCTS 엔진, 레벨, 대책 가산점, 복기
 - `public/js/profile.js` 레벨 조정, 기풍 분석
+- `public/js/lessons.js` 기초 과정과 정석 (정석 수순은 Pachi 공개 자료와 대조)
 - `public/js/app.js` 화면, `worker.js` 엔진 스레드, `sw.js` 오프라인
 
 `npm run dev`로 실행, `npm test`로 검사, `npm run selfplay 9 5 20`으로 레벨 9와 5를 20판 붙인다.
