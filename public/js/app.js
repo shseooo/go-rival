@@ -1,0 +1,329 @@
+import { Game, PASS, areaScore, chain } from './board.js';
+import { analyze, applyResult, freshRecord, levelOf, mergeBook } from './profile.js';
+import { MAX_LEVEL } from './mcts.js';
+
+const $ = (id) => document.getElementById(id);
+const KEY = 'baduk-rival-v1';
+const COLS = 'ABCDEFGHJKLMNOPQRST';
+const COLOR = { 1: '흑', 2: '백' };
+
+const TRAIT = {
+  territory: ['귀와 변을 낮게 지키며 집을 챙겼습니다', '위에서 눌러 집이 커지지 못하게 합니다'],
+  influence: ['중앙을 높게 차지해 세력을 쌓았습니다', '낮게 파고들어 세력 밑의 집을 지웁니다'],
+  fighter: ['돌을 바짝 붙여 싸움을 걸었습니다', '끊길 곳을 먼저 이어 두고 무리수를 기다립니다'],
+  calm: ['부딪치지 않고 조용히 집을 지었습니다', '붙이고 끊어서 싸움으로 끌어냅니다'],
+  loose: ['단수에 몰린 돌을 자주 잡혔습니다', '활로가 둘 남은 돌부터 노립니다'],
+  balanced: ['공격과 수비를 고르게 섞었습니다', '먼저 붙여 균형을 흔듭니다'],
+};
+const SAY = {
+  book: '지난 판을 복기하며 찾아 둔 수입니다. 같은 길로는 가지 않습니다.',
+  steal: '지난 판에 즐겨 두신 자리라 먼저 차지했습니다.',
+  press: '낮게 집을 짓지 못하도록 위에서 눌렀습니다.',
+  undercut: '세력이 집이 되기 전에 밑으로 파고들었습니다.',
+  solid: '싸움에 대비해 약한 곳을 이어 두었습니다.',
+  disrupt: '조용히 집을 짓지 못하게 부딪쳤습니다.',
+  punish: '활로가 줄어든 돌을 노렸습니다.',
+};
+
+// ---- 저장 ----
+let store = { size: 9, color: 1, rec: { 9: freshRecord(), 13: freshRecord(), 19: freshRecord() }, game: null };
+try {
+  const s = JSON.parse(localStorage.getItem(KEY));
+  if (s && s.rec && s.rec[9] && s.rec[13]) store = { ...s, rec: { ...store.rec, ...s.rec } };
+} catch { /* 저장본이 깨졌으면 새로 시작 */ }
+const save = () => { try { localStorage.setItem(KEY, JSON.stringify(store)); } catch { /* 저장 불가 환경 */ } };
+const rec = (size = store.size) => store.rec[size];
+
+// ---- 엔진 (별도 스레드) ----
+function engine() {
+  const w = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });
+  const wait = new Map();
+  let id = 0;
+  w.onmessage = ({ data }) => {
+    const j = wait.get(data.id);
+    if (!j) return;
+    if ('progress' in data) return j.onProgress?.(data.progress);
+    wait.delete(data.id);
+    data.error ? j.no(new Error(data.error)) : j.ok(data.result);
+  };
+  w.onerror = (e) => { for (const j of wait.values()) j.no(new Error(e.message || '엔진 오류')); wait.clear(); };
+  return (type, args, onProgress) => new Promise((ok, no) => { wait.set(++id, { ok, no, onProgress }); w.postMessage({ id, type, ...args }); });
+}
+const play = engine(), study = engine();
+
+// ---- 상태 ----
+let phase = 'idle'; // idle | play | score | over
+let game = new Game(store.size), human = store.color, thinking = false, token = 0;
+let undos = 0, lowTurns = 0, dead = new Set(), talk = '', status = '', result = null, reviewing = null;
+let ghost = null; // 터치에서 확정을 기다리는 자리
+let cursor = null, showHint = false;
+const ai = () => 3 - human;
+
+const persist = () => {
+  store.game = phase === 'play' || phase === 'score' ? { size: game.size, moves: game.moves, human, undos, level: curLevel } : null;
+  save();
+};
+let curLevel = levelOf(rec());
+
+function begin() {
+  token++;
+  game = new Game(store.size); human = store.color; curLevel = levelOf(rec());
+  phase = 'play'; thinking = false; undos = 0; lowTurns = 0; dead = new Set(); talk = ''; result = null; showHint = false; cursor = null;
+  status = '';
+  persist(); next();
+  if (innerWidth <= 820) $('boardWrap').scrollIntoView({ block: 'center' });
+}
+async function next() {
+  ghost = null;
+  if (phase !== 'play') return draw();
+  if (game.board.passes >= 2) return toScore();
+  if (game.turn === human) { thinking = false; status = game.board.passes ? 'AI가 통과했습니다. 더 둘 곳이 없으면 통과하세요.' : `내 차례입니다 (${COLOR[human]})`; return draw(); }
+  thinking = true; status = 'AI가 생각하고 있습니다'; draw();
+  const t = ++token, t0 = performance.now();
+  const r = rec(game.size);
+  let a;
+  try {
+    a = await play('move', { size: game.size, moves: game.moves, level: curLevel, plan: r.plan ? { ai: ai(), counters: r.plan.counters, steal: r.plan.steal } : null, book: r.book });
+  } catch {
+    if (t === token) { thinking = false; status = 'AI가 멈췄습니다. 새로고침하면 이 판을 이어서 둘 수 있습니다.'; draw(); }
+    return;
+  }
+  const gap = 350 - (performance.now() - t0);
+  if (gap > 0) await new Promise((ok) => setTimeout(ok, gap));
+  if (t !== token) return;
+  thinking = false;
+  if (a.winrate !== null) lowTurns = a.winrate < 0.06 ? lowTurns + 1 : 0;
+  if (lowTurns >= 3 && a.move !== PASS && game.moves.length > game.size ** 2 * 0.35) return finish({ won: true, how: 'AI가 돌을 거두었습니다' });
+  game.play(a.move);
+  talk = a.reason ? SAY[a.reason] : '';
+  persist(); next();
+}
+function tap(i) {
+  if (phase === 'score') {
+    if (!game.board.color[game.board.pt(i)]) return;
+    const c = chain(game.board, i), on = dead.has(i);
+    for (const q of c) on ? dead.delete(q) : dead.add(q);
+    return draw();
+  }
+  if (phase !== 'play' || thinking || game.turn !== human) return;
+  if (touch && game.size > 9 && ghost !== i && game.legal(i)) {
+    // 칸이 좁은 판은 한 번 눌러 자리를 보고, 한 번 더 눌러 둔다
+    ghost = i; status = `${name(i, game.size)}. 한 번 더 누르면 둡니다.`;
+    return draw();
+  }
+  ghost = null;
+  if (!game.play(i)) {
+    if (!game.board.color[game.board.pt(i)]) { status = '여기는 둘 수 없습니다. 패이거나 활로가 없는 자리입니다.'; draw(); }
+    return;
+  }
+  persist(); next();
+}
+function pass() { if (phase === 'play' && !thinking && game.turn === human) { game.play(PASS); persist(); next(); } }
+function undo() {
+  const myPlies = game.moves.filter((_, i) => i % 2 === human - 1).length;
+  if (phase !== 'play' || thinking || !myPlies) return;
+  game = new Game(game.size, game.moves.slice(0, -2));
+  undos++; lowTurns = 0; talk = '';
+  persist(); next();
+}
+async function toScore() {
+  phase = 'score'; status = '죽은 돌을 가리고 있습니다'; thinking = true; persist(); draw();
+  const t = ++token;
+  let d = [];
+  try { d = await play('dead', { size: game.size, moves: game.moves }); } catch { /* 직접 표시할 수 있다 */ }
+  if (t !== token) return;
+  dead = new Set(d); thinking = false; draw();
+}
+function resume() {
+  // 계가에서 돌아오면 양쪽 통과를 물리고 내 차례부터 잇는다
+  token++;
+  let mv = game.moves.slice(0, -2);
+  if (mv.length % 2 !== human - 1) mv = game.moves.slice(0, -1);
+  game = new Game(game.size, mv);
+  phase = 'play'; dead = new Set(); persist(); next();
+}
+function finish(r) {
+  token++; thinking = false; phase = 'over'; result = r; talk = '';
+  const size = game.size, before = levelOf(rec(size)), moves = [...game.moves];
+  let n = applyResult(rec(size), { won: r.won, undos });
+  const plan = analyze({ size, moves, human });
+  if (plan) n.plan = plan;
+  if (moves.length >= 8) n.last = { moves, human, won: r.won, reviewed: false };
+  store.rec[size] = n;
+  result.from = before; result.to = levelOf(n);
+  status = r.how;
+  persist(); draw();
+  runReview(size);
+}
+async function runReview(size) {
+  const last = rec(size).last;
+  if (!last || last.reviewed || reviewing) return;
+  reviewing = { size, p: 0 }; draw();
+  try {
+    const v = await study('review', { size, moves: last.moves, ai: 3 - last.human, aiLost: last.won }, (p) => { reviewing.p = p; const e = $('prog'); if (e) e.textContent = Math.round(p * 100) + '%'; });
+    const n = rec(size);
+    n.book = mergeBook(n.book, v.book);
+    if (n.last === last) { last.reviewed = true; last.view = { wr: v.wr, turning: v.turning, slip: v.slip, prepared: Object.keys(v.book).length }; }
+    save();
+  } catch { /* 다음 접속 때 다시 복기한다 */ reviewing = null; draw(); return; }
+  reviewing = null; draw();
+  if (rec(size).last !== last) runReview(size);
+}
+
+// ---- 그리기 ----
+const STAR = { 9: [[2, 2], [6, 2], [4, 4], [2, 6], [6, 6]], 13: [[3, 3], [9, 3], [6, 6], [3, 9], [9, 9]], 19: [3, 9, 15].flatMap((y) => [3, 9, 15].map((x) => [x, y])) };
+const name = (i, N) => COLS[i % N] + (N - ((i / N) | 0));
+function drawBoard() {
+  const N = game.size, b = game.board, M = 0.85, V = N - 1 + 2 * M, svg = $('board');
+  svg.setAttribute('viewBox', `${-M} ${-M} ${V} ${V}`);
+  let s = `<defs><radialGradient id="g1" cx=".35" cy=".3" r=".8"><stop offset="0" stop-color="#4c5453"/><stop offset=".5" stop-color="#1b2020"/><stop offset="1" stop-color="#0c0f0f"/></radialGradient>
+  <radialGradient id="g2" cx=".35" cy=".3" r=".85"><stop offset="0" stop-color="#fff"/><stop offset=".65" stop-color="#f4f2ea"/><stop offset="1" stop-color="#cfccbf"/></radialGradient></defs>`;
+  let d = '';
+  for (let k = 0; k < N; k++) d += `M0 ${k}H${N - 1}M${k} 0V${N - 1}`;
+  s += `<path d="${d}" stroke="#4a3511" stroke-width=".035" stroke-linecap="square" fill="none"/>`;
+  for (const [x, y] of STAR[N]) s += `<circle cx="${x}" cy="${y}" r=".09" fill="#4a3511"/>`;
+  const last = [...game.moves].reverse().find((m) => m !== PASS), lastPassed = game.moves[game.moves.length - 1] === PASS;
+  const owner = phase === 'score' && !thinking ? areaScore(b, dead).owner : null;
+  for (let i = 0; i < N * N; i++) {
+    const x = i % N, y = (i / N) | 0, c = b.color[b.pt(i)], gone = phase === 'score' && dead.has(i);
+    if (c) {
+      s += `<g${gone ? ' opacity=".4"' : ''}><circle cx="${x + 0.03}" cy="${y + 0.06}" r=".47" fill="#3a280a" opacity=".35"/><circle cx="${x}" cy="${y}" r=".47" fill="url(#g${c})"/></g>`;
+      if (i === last && !lastPassed && phase !== 'score') s += `<circle cx="${x}" cy="${y}" r=".2" fill="none" stroke="${c === 1 ? '#fff' : '#8c2f4b'}" stroke-width=".07"/>`;
+    }
+    if (owner && owner[i] && (!c || gone)) s += `<rect x="${x - 0.14}" y="${y - 0.14}" width=".28" height=".28" fill="${owner[i] === 1 ? '#15191a' : '#fbfaf5'}"/>`;
+  }
+  const slip = showHint && rec(game.size).last?.view?.slip;
+  if (slip) {
+    const x = slip.better % N, y = (slip.better / N) | 0;
+    s += `<circle cx="${x}" cy="${y}" r=".3" fill="none" stroke="#8c2f4b" stroke-width=".1"/>`;
+  }
+  if (ghost !== null && phase === 'play') {
+    const x = ghost % N, y = (ghost / N) | 0;
+    s += `<path d="M0 ${y}H${N - 1}M${x} 0V${N - 1}" stroke="#8c2f4b" stroke-width=".09"/><circle cx="${x}" cy="${y}" r=".47" fill="url(#g${human})" opacity=".75"/>`;
+  }
+  if (cursor !== null) s += `<rect x="${(cursor % N) - 0.46}" y="${((cursor / N) | 0) - 0.46}" width=".92" height=".92" fill="none" stroke="#8c2f4b" stroke-width=".07"/>`;
+  svg.innerHTML = s;
+  svg.classList.toggle('mine', (phase === 'play' && !thinking && game.turn === human) || phase === 'score');
+}
+function btn(label, fn, cls = '', off = false) {
+  const e = document.createElement('button');
+  e.type = 'button'; e.textContent = label; e.className = cls; e.disabled = off; e.onclick = fn;
+  return e;
+}
+function spark(wr, turning) {
+  const W = 320, H = 90, x = (i) => (i / (wr.length - 1)) * W, y = (v) => 4 + (1 - v) * (H - 8);
+  return `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="지난 판 나의 승률 흐름"><path d="M0 ${H / 2}H${W}" stroke="#18302b" stroke-opacity=".3" stroke-dasharray="3 4"/>
+  <path d="M${wr.map((v, i) => x(i).toFixed(1) + ' ' + y(v).toFixed(1)).join('L')}" fill="none" stroke="#18302b" stroke-width="2.5" stroke-linejoin="round"/>
+  ${turning ? `<circle cx="${x(turning)}" cy="${y(wr[turning])}" r="5" fill="#8c2f4b"/>` : ''}</svg>`;
+}
+function drawNote() {
+  const N = phase === 'idle' ? store.size : game.size, r = rec(N), plan = r.plan;
+  let title, html = '';
+  if (phase === 'over') {
+    title = result.won ? `이겼습니다. ${result.to > result.from ? `다음 상대는 레벨 ${result.to}` : `레벨 ${result.to} 유지`}` : `졌습니다. ${result.to < result.from ? `레벨 ${result.to}로 조정` : `레벨 ${result.to}에서 다시`}`;
+  } else title = plan ? 'AI가 세운 대책' : '첫 판은 탐색전';
+  if (!plan) html = '<p>이기면 다음 상대가 강해집니다. AI는 판이 끝날 때마다 기보를 복기해, 다음 판에 내 전략을 깨는 수를 준비합니다.</p>';
+  else {
+    html = '<dl>' + plan.traits.map((t) => `<div><dt>${TRAIT[t][0]}</dt><dd>${TRAIT[t][1]}</dd></div>`).join('') + '</dl>';
+    const v = r.last?.view;
+    if (reviewing) html += `<p>지난 판을 복기하는 중 <span id="prog">${Math.round(reviewing.p * 100)}%</span></p>`;
+    else if (v) {
+      html += `<p>대비한 국면 <strong>${v.prepared}개</strong>. ${v.turning ? `AI는 ${v.turning}수째를 패인으로 보고 그 자리에서 다르게 둡니다.` : '같은 포석을 다시 두면 준비한 수로 받습니다.'}</p>`;
+      if (phase !== 'play' && phase !== 'score') {
+        html += spark(v.wr, v.turning);
+        if (v.slip) html += `<p>가장 아쉬운 내 수는 ${v.slip.ply}수째 ${name(v.slip.move, N)}. ${name(v.slip.better, N)}가 나았습니다.</p>`;
+      }
+    }
+  }
+  $('noteTitle').textContent = title; $('note').innerHTML = html;
+  $('talk').hidden = !talk; $('talk').textContent = talk;
+}
+function draw() {
+  const size = phase === 'idle' ? store.size : game.size, r = rec(size), lv = phase === 'play' || phase === 'score' ? curLevel : levelOf(r);
+  document.querySelector('main').className = phase;
+  drawBoard(); drawNote();
+  const row = (c, who, busy) => `<span class="dot c${c}"></span><b>${who}</b><span class="${busy ? 'thinking' : ''}"></span><span class="caps">따낸 돌 ${game.board.caps[c]}</span>`;
+  $('top').innerHTML = row(ai(), `AI 레벨 ${lv}`, thinking);
+  $('bottom').innerHTML = row(human, '나', false);
+  $('levelText').textContent = `레벨 ${lv}`;
+  $('ladder').innerHTML = Array.from({ length: MAX_LEVEL }, (_, i) => `<i class="${i + 1 < lv ? 'on' : i + 1 === lv ? 'now' : ''}"></i>`).join('');
+  $('ladder').setAttribute('aria-label', `${MAX_LEVEL}단계 중 ${lv}단계`);
+  $('record').textContent = `${size}줄 전적 ${r.wins}승 ${r.losses}패${r.streak > 1 ? `, ${r.streak}연승 중` : ''}`;
+  $('setup').hidden = phase === 'play' || phase === 'score';
+  $('start').textContent = phase === 'over' ? '다음 판 시작' : '대국 시작';
+  const act = $('actions'), mine = !thinking && game.turn === human;
+  act.replaceChildren();
+  if (phase === 'play' && ghost !== null) act.append(btn('여기에 두기', () => tap(ghost), 'primary'), btn('취소', () => { ghost = null; next(); }));
+  else if (phase === 'play') act.append(btn('통과', pass, '', !mine), btn('무르기', undo, '', !mine || game.moves.length < 2), btn('기권', () => { if (confirm('이 판을 기권할까요?')) finish({ won: false, how: '기권했습니다' }); }));
+  if (phase === 'score' && !thinking) {
+    const a = areaScore(game.board, dead), lead = Math.abs(a.diff), w = a.diff > 0 ? 1 : 2;
+    status = `흑 ${a.black}집, 백 ${a.white}집. ${COLOR[w]} ${lead}집 승. 죽은 돌이 잘못 표시됐으면 눌러서 바꾸세요.`;
+    act.append(btn('계가 확정', () => finish({ won: w === human, how: `${COLOR[w]} ${lead}집 승` }), 'primary'), btn('계속 두기', resume));
+  }
+  if (phase === 'over' && r.last?.view?.slip) act.append(btn(showHint ? '돌아가기' : '아쉬운 수 보기', toggleHint));
+  $('status').textContent = phase === 'idle' ? '' : status;
+}
+let finalGame = null;
+function toggleHint() {
+  showHint = !showHint;
+  const l = rec(game.size).last;
+  if (showHint) { finalGame = game; game = new Game(game.size, l.moves.slice(0, l.view.slip.ply)); status = `${l.view.slip.ply}수째 국면. 동그라미가 더 나은 자리입니다.`; }
+  else { game = finalGame; status = result.how; }
+  draw();
+}
+
+// ---- 입력 ----
+let touch = false;
+$('board').addEventListener('pointerdown', (e) => { touch = e.pointerType === 'touch'; });
+$('board').addEventListener('click', (e) => {
+  const N = game.size, r = $('board').getBoundingClientRect(), M = 0.85, V = N - 1 + 2 * M, w = $('board').clientWidth;
+  const x = Math.round(((e.clientX - r.left) / w) * V - M), y = Math.round(((e.clientY - r.top) / w) * V - M);
+  cursor = null;
+  if (x >= 0 && y >= 0 && x < N && y < N) tap(y * N + x);
+});
+$('board').addEventListener('keydown', (e) => {
+  touch = false;
+  const N = game.size, D = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
+  if (D) {
+    e.preventDefault();
+    if (cursor === null) cursor = (N * N - 1) / 2;
+    else cursor = Math.max(0, Math.min(N - 1, ((cursor / N) | 0) + D[1])) * N + Math.max(0, Math.min(N - 1, (cursor % N) + D[0]));
+    drawBoard();
+  } else if ((e.key === 'Enter' || e.key === ' ') && cursor !== null) { e.preventDefault(); tap(cursor); }
+});
+$('setup').addEventListener('change', (e) => {
+  store[e.target.name] = +e.target.value; save();
+  phase = 'idle'; showHint = false; human = store.color; game = new Game(store.size); talk = ''; draw(); runReview(store.size);
+});
+$('setup').addEventListener('submit', (e) => { e.preventDefault(); begin(); });
+
+// ---- 판 크기 그림, 앱 설치 ----
+for (const e of document.querySelectorAll('.sizes svg')) {
+  const n = +e.dataset.n, g = 40 / (n - 1);
+  let d = '';
+  for (let k = 0; k < n; k++) d += `M4 ${4 + k * g}H44M${4 + k * g} 4V44`;
+  e.innerHTML = `<path d="${d}" stroke="#4a3511" stroke-width="${n === 19 ? 0.6 : 0.9}"/>`;
+}
+const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
+const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+let installer = null;
+if (ios && !standalone) $('install').hidden = false;
+addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installer = e; $('install').hidden = false; });
+addEventListener('appinstalled', () => { $('install').hidden = true; });
+$('installBtn').onclick = async () => {
+  if (installer) { installer.prompt(); await installer.userChoice; installer = null; $('install').hidden = true; return; }
+  $('installHelp').hidden = false;
+  $('installHelp').textContent = 'Safari 공유 버튼을 누른 뒤 ‘홈 화면에 추가’를 고르세요.';
+};
+
+// ---- 시작 ----
+for (const k of ['size', 'color']) document.querySelector(`input[name=${k}][value="${store[k]}"]`).checked = true;
+if (store.game) {
+  try {
+    game = new Game(store.game.size, store.game.moves); human = store.game.human; undos = store.game.undos; curLevel = store.game.level; phase = 'play';
+    next();
+  } catch { store.game = null; phase = 'idle'; game = new Game(store.size); }
+}
+draw();
+for (const s of [9, 13, 19]) if (rec(s).last && !rec(s).last.reviewed) { runReview(s); break; }
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});

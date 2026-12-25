@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>맞수 바둑</title>
+<meta name="description" content="이길수록 강해지고, 지난 판의 내 전략을 깨러 오는 바둑 AI. 오프라인에서도 둘 수 있습니다.">
+<meta name="theme-color" content="#a9c1b6">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<main>
+  <section class="table" aria-label="대국">
+    <div class="player" id="top"></div>
+    <div id="boardWrap"><svg id="board" tabindex="0" role="application" aria-label="바둑판. 방향키로 움직이고 엔터로 둡니다."></svg></div>
+    <div class="player" id="bottom"></div>
+    <p id="status" role="status" aria-live="polite"></p>
+    <p id="talk" hidden aria-live="polite"></p>
+    <div class="actions" id="actions"></div>
+  </section>
+
+  <aside>
+    <header>
+      <h1>맞수 바둑</h1>
+      <div class="level">
+        <span id="levelText"></span>
+        <div id="ladder" role="img"></div>
+        <span id="record"></span>
+      </div>
+    </header>
+    <section class="note" aria-labelledby="noteTitle">
+      <h2 id="noteTitle"></h2>
+      <div id="note"></div>
+    </section>
+    <form id="setup">
+      <fieldset class="sizes"><legend>바둑판 크기</legend>
+        <label><input type="radio" name="size" value="9" checked><span><svg viewBox="0 0 48 48" data-n="9"></svg><b>9줄</b>짧은 한 판</span></label>
+        <label><input type="radio" name="size" value="13"><span><svg viewBox="0 0 48 48" data-n="13"></svg><b>13줄</b>중간 길이</span></label>
+        <label><input type="radio" name="size" value="19"><span><svg viewBox="0 0 48 48" data-n="19"></svg><b>19줄</b>정식 대국</span></label>
+      </fieldset>
+      <fieldset><legend>내 돌</legend>
+        <label><input type="radio" name="color" value="1" checked><span>흑 (먼저)</span></label>
+        <label><input type="radio" name="color" value="2"><span>백</span></label>
+      </fieldset>
+      <button class="primary" id="start">대국 시작</button>
+    </form>
+    <div id="install" hidden><button type="button" id="installBtn">앱으로 설치</button><p id="installHelp" hidden></p></div>
+    <p class="fine">면적 계가, 덤 6집 반. 레벨과 기보는 이 브라우저에만 저장됩니다.</p>
+  </aside>
+</main>
+<script type="module" src="/js/app.js"></script>
+</body>
+</html>

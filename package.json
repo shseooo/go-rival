@@ -1,0 +1,10 @@
+{
+  "name": "baduk-rival",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "python3 -m http.server 4173 --directory public",
+    "test": "node --test test/*.test.js",
+    "selfplay": "node test/selfplay.js"
+  }
+}
