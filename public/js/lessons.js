@@ -60,7 +60,11 @@ export const BASICS = [
 ];
 
 // 정석은 19줄 판의 왼쪽 아래 귀. 수순은 Kogo 정석사전, Pachi, GNU Go의 공개 자료와 대조했다.
-const J = (group, id, title, steps) => ({ group, id, title, size: 19, corner: 11, numbers: true, steps: steps.map((s, i) => ({ no: NO, ...s, auto: i < steps.length - 1 })) });
+const J = (group, id, title, steps) => ({ group, id, title, size: 19, corner: 11, numbers: true, steps: steps.map((s, i) => {
+  // 판에 적힌 번호로 부른다: '백이 밀었습니다' -> '백 3이 밀었습니다'. 백이 미리 놓인 문제는 제외
+  const n = 2 * i + 1, text = s.w ? s.text : s.text.replace('백이 ', `백 ${n}${n % 10 === 5 || n % 10 === 9 ? '가' : '이'} `);
+  return { no: NO, ...s, text, auto: i < steps.length - 1 };
+}) });
 const NO = '둘 수는 있지만 이 정석의 수는 아닙니다. 다시 찾아보세요.';
 export const JOSEKI = [
   J('화점', 'star-knight', '날일자로 받기', [

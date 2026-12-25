@@ -1,6 +1,7 @@
 import { Game, PASS, areaScore, chain } from './board.js';
 import { analyze, applyResult, freshRecord, levelOf, mergeBook } from './profile.js';
 import { MAX_LEVEL } from './mcts.js';
+import { TERMS, linkTerms, termSvg } from './terms.js';
 import { BASICS, JOSEKI, at, setup, put } from './lessons.js';
 
 const $ = (id) => document.getElementById(id);
@@ -54,7 +55,7 @@ const play = engine(), study = engine();
 
 // ---- 상태 ----
 let phase = 'idle'; // idle | play | score | over | learn
-let tab = 'play', learn = null;
+let tab = 'play', learn = null, glossary = false;
 let game = new Game(store.size), human = store.color, thinking = false, token = 0;
 let undos = 0, lowTurns = 0, dead = new Set(), talk = '', status = '', result = null, reviewing = null;
 let ghost = null; // 터치에서 확정을 기다리는 자리
@@ -101,14 +102,38 @@ async function next() {
   persist(); next();
 }
 // ---- 배우기 ----
+function showTerm(id) {
+  const t = TERMS.find((x) => x.id === id);
+  $('termName').textContent = t.term; $('termBody').innerHTML = `${termSvg(t)}<p>${t.def}</p>`;
+  $('termBox').showModal();
+}
+function say(el, text) {
+  // 화면 낭독기가 같은 문장을 되풀이하지 않도록 바뀔 때만 다시 쓴다
+  if (el.textContent === text && el.querySelector('.term')) return;
+  el.replaceChildren(...linkTerms(text).map((p) => {
+    if (!p.id) return document.createTextNode(p.text);
+    const e = btn(p.text, () => showTerm(p.id), 'term');
+    e.setAttribute('aria-label', `${p.text}, 용어 설명 보기`);
+    return e;
+  }));
+}
+function openTerms() {
+  const back = tab;
+  setTab(tab); glossary = true;
+  $('terms').innerHTML = '<h2>바둑 용어</h2><p>정석 설명에 나오는 말들입니다. 테두리 있는 돌이 설명하는 수입니다.</p>'
+    + TERMS.map((t) => `${t.group ? `<h3>${t.group}</h3>` : ''}<article>${termSvg(t)}<div><b>${t.term}</b><p>${t.def}</p></div></article>`).join('');
+  $('terms').prepend(btn('목록으로', () => setTab(back)));
+  $('terms').append(btn('목록으로', () => setTab(back)));
+  draw(); scrollTo({ top: 0 });
+}
 const COURSE = {
   basics: ['바둑 기초', '한 수씩 직접 두며 규칙부터 익힙니다. 처음이라면 위에서부터 차례로 하세요.', BASICS],
-  joseki: ['귀의 정석', '정석은 귀에서 양쪽이 손해 없이 두는 정해진 수순입니다. 흑이 되어 한 수씩 따라 두세요.', JOSEKI],
+  joseki: ['귀의 정석', '정석은 귀에서 양쪽이 손해 없이 두는 정해진 수순입니다. 흑이 되어 한 수씩 따라 두세요. 설명에서 밑줄 친 말을 누르면 그림과 뜻이 나옵니다.', JOSEKI],
 };
 const words = (s) => (s ? s.split(' ') : []);
 const taught = () => (store.done ||= {});
 function setTab(t) {
-  token++; tab = t; learn = null; phase = 'idle'; showHint = false; thinking = false; cursor = null; talk = '';
+  token++; tab = t; learn = null; glossary = false; phase = 'idle'; showHint = false; thinking = false; cursor = null; talk = '';
   human = store.color; game = new Game(store.size); draw();
 }
 function openLesson(l) {
@@ -152,9 +177,11 @@ function answer(i) {
 }
 function drawCourse() {
   const c = COURSE[tab];
-  $('course').hidden = !c || phase === 'play' || phase === 'score';
+  $('terms').hidden = !glossary;
+  $('course').hidden = !c || glossary || phase === 'play' || phase === 'score';
   if (!c) return;
   $('courseTitle').textContent = c[0]; $('courseIntro').textContent = c[1]; $('courseIntro').hidden = !!learn;
+  $('toTerms').textContent = tab === 'joseki' ? '모르는 용어 찾아보기' : '바둑 용어 그림 사전';
   let group = '';
   $('lessons').replaceChildren(...c[2].flatMap((l) => {
     const li = document.createElement('li'), e = btn(l.title, () => openLesson(l));
@@ -351,7 +378,7 @@ function draw() {
   const act = $('actions'), mine = !thinking && game.turn === human;
   act.replaceChildren();
   $('status').classList.toggle('bad', phase === 'learn' && learn.bad);
-  if (phase === 'learn') { learnActions(act); $('status').textContent = learn.msg; return; }
+  if (phase === 'learn') { learnActions(act); say($('status'), learn.msg); return; }
   if (phase === 'play' && ghost !== null) act.append(btn('여기에 두기', () => tap(ghost), 'primary'), btn('취소', () => { ghost = null; next(); }));
   else if (phase === 'play') act.append(btn('통과', pass, '', !mine), btn('무르기', undo, '', !mine || game.moves.length < 2), btn('기권', () => { if (confirm('이 판을 기권할까요?')) finish({ won: false, how: '기권했습니다' }); }));
   if (phase === 'score' && !thinking) {
@@ -415,6 +442,8 @@ $('installBtn').onclick = async () => {
   $('installHelp').textContent = 'Safari 공유 버튼을 누른 뒤 ‘홈 화면에 추가’를 고르세요.';
 };
 
+$('toTerms').onclick = openTerms;
+$('termBox').addEventListener('click', (e) => { if (e.target === $('termBox')) $('termBox').close(); });
 for (const e of $('tabs').children) e.onclick = () => setTab(e.dataset.tab);
 
 // ---- 시작 ----

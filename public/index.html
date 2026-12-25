@@ -36,7 +36,8 @@
       <button type="button" data-tab="basics">기초 배우기</button>
       <button type="button" data-tab="joseki">정석</button>
     </nav>
-    <section id="course" hidden><h2 id="courseTitle"></h2><p id="courseIntro"></p><ol id="lessons"></ol></section>
+    <section id="course" hidden><h2 id="courseTitle"></h2><p id="courseIntro"></p><button type="button" id="toTerms">바둑 용어 그림 사전</button><ol id="lessons"></ol></section>
+    <section id="terms" hidden></section>
     <section class="note" id="noteBox" aria-labelledby="noteTitle">
       <h2 id="noteTitle"></h2>
       <div id="note"></div>
@@ -57,6 +58,10 @@
     <p class="fine">면적 계가, 덤 6집 반. 레벨과 기보는 이 브라우저에만 저장됩니다.</p>
   </aside>
 </main>
+<dialog id="termBox" aria-labelledby="termName">
+  <h2 id="termName"></h2><div id="termBody"></div>
+  <form method="dialog"><button class="primary">닫기</button></form>
+</dialog>
 <script type="module" src="/js/app.js"></script>
 </body>
 </html>

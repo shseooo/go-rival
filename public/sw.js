@@ -1,7 +1,7 @@
 // 첫 방문 때 앱 전체를 저장한다. 온라인이면 새 파일을 받고, 오프라인이면 저장본으로 연다.
-const CACHE = 'baduk-v4';
+const CACHE = 'baduk-v5';
 const FILES = ['/', '/style.css', '/icon.svg', '/icon-192.png', '/icon-512.png', '/apple-touch-icon.png', '/manifest.webmanifest', '/fonts/hahmlet.woff2',
-  '/js/app.js', '/js/board.js', '/js/lessons.js', '/js/mcts.js', '/js/profile.js', '/js/worker.js'];
+  '/js/app.js', '/js/board.js', '/js/lessons.js', '/js/terms.js', '/js/mcts.js', '/js/profile.js', '/js/worker.js'];
 addEventListener('install', (e) => e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES)).then(() => skipWaiting())));
 addEventListener('activate', (e) => e.waitUntil(
   caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== CACHE).map((k) => caches.delete(k)))).then(() => clients.claim())));
