@@ -155,11 +155,16 @@ function drawCourse() {
   $('course').hidden = !c || phase === 'play' || phase === 'score';
   if (!c) return;
   $('courseTitle').textContent = c[0]; $('courseIntro').textContent = c[1]; $('courseIntro').hidden = !!learn;
-  $('lessons').replaceChildren(...c[2].map((l) => {
+  let group = '';
+  $('lessons').replaceChildren(...c[2].flatMap((l) => {
     const li = document.createElement('li'), e = btn(l.title, () => openLesson(l));
     if (learn && learn.l === l) e.setAttribute('aria-current', 'true');
     if (taught()[l.id]) { const s = document.createElement('small'); s.textContent = '배움'; e.append(s); }
-    li.append(e); return li;
+    li.append(e);
+    if (!l.group || l.group === group) return li;
+    const h = document.createElement('li');
+    h.className = 'group'; h.textContent = group = l.group;
+    return [h, li];
   }));
 }
 function learnActions(act) {
