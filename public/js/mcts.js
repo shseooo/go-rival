@@ -300,10 +300,12 @@ export function search(game, { playouts = 1000, plan = null, maxMs = 1e9, avoid 
 }
 
 export const MAX_LEVEL = 20;
-export function levelParams(level) {
+// 한 수의 시간 상한. 9줄은 1초, 큰 판은 2초 안에 두도록 여유를 뺀 값이다.
+const timeLimit = (size) => (size === 9 ? 850 : 1700);
+export function levelParams(level, size) {
   const L = Math.max(1, Math.min(MAX_LEVEL, Math.floor(level)));
   return {
-    playouts: Math.round(20 * 1.53 ** (L - 1)),
+    playouts: Math.round(20 * (size === 9 ? 1.48 : 1.53) ** (L - 1)),
     // 낮은 레벨은 가끔 엉뚱한 수를 둔다
     blunder: Math.max(0, 0.42 - 0.06 * (L - 1)),
     temperature: L <= 8 ? 1 - (L - 1) / 8 : 0,
@@ -311,7 +313,7 @@ export function levelParams(level) {
 }
 
 /** AI의 한 수. {move, winrate, reason} — reason은 'book' 또는 대책 이름. */
-export function chooseMove(game, { level = 5, plan = null, book = null, maxMs = 1700 } = {}) {
+export function chooseMove(game, { level = 5, plan = null, book = null, maxMs = timeLimit(game.size) } = {}) {
   const b = game.board, N = b.N, sign = b.turn === 1 ? 1 : -1;
   const foePassed = b.moveNo > 0 && b.passes > 0;
 
@@ -335,7 +337,7 @@ export function chooseMove(game, { level = 5, plan = null, book = null, maxMs = 
       return { move: PASS, winrate: est * sign > 0 ? 0.95 : 0.05, reason: null };
     }
   }
-  const pr = levelParams(level);
+  const pr = levelParams(level, N);
   const r = search(game, { playouts: pr.playouts, plan, maxMs });
   if (!r.list.length) return { move: PASS, winrate: r.winrate, reason: null };
   let c = r.best;
