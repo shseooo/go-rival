@@ -63,10 +63,53 @@ let cursor = null, showHint = false;
 const ai = () => 3 - human;
 
 const persist = () => {
-  store.game = phase === 'play' || phase === 'score' ? { size: game.size, moves: game.moves, human, undos, level: curLevel } : null;
+  store.game = phase === 'play' || phase === 'score' ? { size: game.size, moves: game.moves, human, undos, level: curLevel, talk, lowTurns, dead: phase === 'score' && !thinking ? [...dead] : null } : null;
   save();
 };
 let curLevel = levelOf(rec());
+
+// ---- 보던 화면 기억 (스크롤마다 쓰므로 기보와 따로 저장한다) ----
+const VIEW = 'baduk-rival-view';
+let viewReady = false, scrollTimer = 0, comeBack = null; // comeBack: 용어 사전을 열기 전에 하던 과정
+const lessonAt = () => learn && { id: learn.l.id, step: learn.step, clear: learn.clear, ans: learn.ans };
+function saveView() {
+  if (!viewReady) return;
+  try { localStorage.setItem(VIEW, JSON.stringify({ tab, glossary, lesson: lessonAt(), comeBack, over: phase === 'over', y: Math.round(scrollY) })); } catch { /* 저장 불가 환경 */ }
+}
+addEventListener('scroll', () => { clearTimeout(scrollTimer); scrollTimer = setTimeout(saveView, 150); }, { passive: true });
+addEventListener('pagehide', saveView);
+document.addEventListener('visibilitychange', () => { if (document.hidden) saveView(); });
+/** 과정을 처음부터 다시 놓아 하던 단계까지 되돌린다. */
+function resumeLesson({ id, step, clear, ans }) {
+  const key = Object.keys(COURSE).find((k) => COURSE[k][2].some((l) => l.id === id)), l = key && COURSE[key][2].find((x) => x.id === id);
+  if (!l || !l.steps[step]) return false;
+  if (clear && l.steps[step].auto) { step++; clear = false; }
+  token++; tab = key; glossary = false; phase = 'learn'; human = 1; thinking = false; showHint = false; cursor = null; talk = ''; comeBack = null;
+  learn = { l, step: 0, nums: new Map(), n: 0 };
+  for (let k = 0; k <= step; k++) {
+    const s = l.steps[k];
+    learn.step = k; loadStep();
+    if (!s.play || (k === step && !clear)) continue;
+    learn.ans = k === step && words(s.play).includes(ans) ? ans : words(s.play)[0];
+    lay(learn.ans, 1);
+    if (s.post) lay(s.post, 2);
+    learn.clear = true; learn.msg = s.ok || '좋습니다.';
+  }
+  return true;
+}
+function restoreView() {
+  let v = null;
+  try { v = JSON.parse(localStorage.getItem(VIEW)); } catch { /* 깨진 기록은 버린다 */ }
+  if (!v) return 0;
+  if (phase !== 'idle') return v.y || 0; // 두던 판이 먼저다
+  if (v.over && store.over) {
+    const o = store.over;
+    game = new Game(o.size, o.moves); human = o.human; result = o.result; status = result.how; phase = 'over';
+  } else if (v.glossary && COURSE[v.tab]) { tab = v.tab; openTerms(v.comeBack); }
+  else if (v.lesson) { if (!resumeLesson(v.lesson)) return 0; }
+  else if (COURSE[v.tab]) tab = v.tab;
+  return v.y || 0;
+}
 
 function begin() {
   token++;
@@ -117,13 +160,15 @@ function say(el, text) {
     return e;
   }));
 }
-function openTerms() {
-  const back = tab;
-  setTab(tab); glossary = true;
+function openTerms(from) {
+  const back = tab, lesson = from || lessonAt();
+  const leave = () => { if (!lesson || !resumeLesson(lesson)) return setTab(back); draw(); scrollTo({ top: 0 }); };
+  const label = lesson ? '하던 과정으로' : '목록으로';
+  setTab(tab); glossary = true; comeBack = lesson;
   $('terms').innerHTML = '<h2>바둑 용어</h2><p>정석 설명에 나오는 말들입니다. 테두리 있는 돌이 설명하는 수입니다.</p>'
     + TERMS.map((t) => `${t.group ? `<h3>${t.group}</h3>` : ''}<article>${termSvg(t)}<div><b>${t.term}</b><p>${t.def}</p></div></article>`).join('');
-  $('terms').prepend(btn('목록으로', () => setTab(back)));
-  $('terms').append(btn('목록으로', () => setTab(back)));
+  $('terms').prepend(btn(label, leave));
+  $('terms').append(btn(label, leave));
   draw(); scrollTo({ top: 0 });
 }
 const COURSE = {
@@ -133,7 +178,7 @@ const COURSE = {
 const words = (s) => (s ? s.split(' ') : []);
 const taught = () => (store.done ||= {});
 function setTab(t) {
-  token++; tab = t; learn = null; glossary = false; phase = 'idle'; showHint = false; thinking = false; cursor = null; talk = '';
+  token++; tab = t; learn = null; glossary = false; comeBack = null; phase = 'idle'; showHint = false; thinking = false; cursor = null; talk = '';
   human = store.color; game = new Game(store.size); draw();
 }
 function openLesson(l) {
@@ -167,7 +212,8 @@ function answer(i) {
     L.msg = !b.legal(b.pt(i)) ? '여기는 둘 수 없는 자리입니다.' : (s.no || '그 수로는 안 됩니다. 다시 찾아보세요.') + (L.hint ? ' 동그라미로 표시한 곳에 두세요.' : '');
     return draw();
   }
-  lay(words(s.play).find((m) => at(m, L.l.size) === i), 1);
+  L.ans = words(s.play).find((m) => at(m, L.l.size) === i);
+  lay(L.ans, 1);
   L.clear = true; L.hint = L.bad = false; L.msg = s.ok || '좋습니다.';
   const t = ++token, last = L.step === L.l.steps.length - 1;
   if (last) markDone();
@@ -208,6 +254,7 @@ function tap(i) {
     if (!game.board.color[game.board.pt(i)]) return;
     const c = chain(game.board, i), on = dead.has(i);
     for (const q of c) on ? dead.delete(q) : dead.add(q);
+    persist();
     return draw();
   }
   if (phase !== 'play' || thinking || game.turn !== human) return;
@@ -237,7 +284,7 @@ async function toScore() {
   let d = [];
   try { d = await play('dead', { size: game.size, moves: game.moves }); } catch { /* 직접 표시할 수 있다 */ }
   if (t !== token) return;
-  dead = new Set(d); thinking = false; draw();
+  dead = new Set(d); thinking = false; persist(); draw();
 }
 function resume() {
   // 계가에서 돌아오면 양쪽 통과를 물리고 내 차례부터 잇는다
@@ -257,6 +304,7 @@ function finish(r) {
   store.rec[size] = n;
   result.from = before; result.to = levelOf(n);
   status = r.how;
+  store.over = { size, moves, human, result };
   persist(); draw();
   runReview(size);
 }
@@ -357,6 +405,7 @@ function drawNote() {
   $('talk').hidden = !talk; $('talk').textContent = talk;
 }
 function draw() {
+  saveView();
   const size = phase === 'idle' ? store.size : game.size, r = rec(size), lv = phase === 'play' || phase === 'score' ? curLevel : levelOf(r);
   document.querySelector('main').className = phase;
   const busy = phase === 'play' || phase === 'score';
@@ -442,7 +491,7 @@ $('installBtn').onclick = async () => {
   $('installHelp').textContent = 'Safari 공유 버튼을 누른 뒤 ‘홈 화면에 추가’를 고르세요.';
 };
 
-$('toTerms').onclick = openTerms;
+$('toTerms').onclick = () => openTerms();
 $('termBox').addEventListener('click', (e) => { if (e.target === $('termBox')) $('termBox').close(); });
 for (const e of $('tabs').children) e.onclick = () => setTab(e.dataset.tab);
 
@@ -451,9 +500,20 @@ for (const k of ['size', 'color']) document.querySelector(`input[name=${k}][valu
 if (store.game) {
   try {
     game = new Game(store.game.size, store.game.moves); human = store.game.human; undos = store.game.undos; curLevel = store.game.level; phase = 'play';
-    next();
+    talk = store.game.talk || ''; lowTurns = store.game.lowTurns || 0;
+    if (store.game.dead) { phase = 'score'; dead = new Set(store.game.dead); } else next();
   } catch { store.game = null; phase = 'idle'; game = new Game(store.size); }
 }
+history.scrollRestoration = 'manual';
+let startY = 0, moved = false;
+try { startY = restoreView(); } catch { setTab('play'); }
 draw();
+scrollTo({ top: startY });
+for (const e of ['wheel', 'touchstart', 'keydown', 'pointerdown']) addEventListener(e, () => { moved = true; }, { once: true, passive: true });
+// 글꼴이 늦게 들어오면 높이가 달라지므로 한 번 더 맞춘다
+Promise.race([document.fonts.ready, new Promise((ok) => setTimeout(ok, 1500))]).then(() => {
+  if (!moved) scrollTo({ top: startY });
+  viewReady = true; saveView();
+});
 for (const s of [9, 13, 19]) if (rec(s).last && !rec(s).last.reviewed) { runReview(s); break; }
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
