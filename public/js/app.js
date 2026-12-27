@@ -2,6 +2,7 @@ import { Game, PASS, areaScore, chain } from './board.js';
 import { analyze, applyResult, freshRecord, levelOf, mergeBook } from './profile.js';
 import { MAX_LEVEL } from './mcts.js';
 import { TERMS, linkTerms, termSvg } from './terms.js';
+import { LEVEL_NAMES, LEVEL_NOTES, PROBLEMS, problemText, rightMoves, toKey, toName } from './tsumego.js';
 import { BASICS, JOSEKI, at, setup, put } from './lessons.js';
 
 const $ = (id) => document.getElementById(id);
@@ -71,7 +72,7 @@ let curLevel = levelOf(rec());
 // ---- 보던 화면 기억 (스크롤마다 쓰므로 기보와 따로 저장한다) ----
 const VIEW = 'baduk-rival-view';
 let viewReady = false, scrollTimer = 0, comeBack = null; // comeBack: 용어 사전을 열기 전에 하던 과정
-const lessonAt = () => learn && { id: learn.l.id, step: learn.step, clear: learn.clear, ans: learn.ans };
+const lessonAt = () => learn && { id: learn.l.id, step: learn.step, clear: learn.clear, ans: learn.ans, path: learn.path };
 function saveView() {
   if (!viewReady) return;
   try { localStorage.setItem(VIEW, JSON.stringify({ tab, glossary, lesson: lessonAt(), comeBack, over: phase === 'over', y: Math.round(scrollY) })); } catch { /* 저장 불가 환경 */ }
@@ -80,9 +81,14 @@ addEventListener('scroll', () => { clearTimeout(scrollTimer); scrollTimer = setT
 addEventListener('pagehide', saveView);
 document.addEventListener('visibilitychange', () => { if (document.hidden) saveView(); });
 /** 과정을 처음부터 다시 놓아 하던 단계까지 되돌린다. */
-function resumeLesson({ id, step, clear, ans }) {
+function resumeLesson({ id, step, clear, ans, path }) {
   const key = Object.keys(COURSE).find((k) => COURSE[k][2].some((l) => l.id === id)), l = key && COURSE[key][2].find((x) => x.id === id);
   if (!l || !l.steps[step]) return false;
+  if (l.problem) {
+    tab = key; glossary = false; comeBack = null; startProblem(l);
+    for (const m of path || []) tryMove(m, true);
+    return true;
+  }
   if (clear && l.steps[step].auto) { step++; clear = false; }
   token++; tab = key; glossary = false; phase = 'learn'; human = 1; thinking = false; showHint = false; cursor = null; talk = ''; comeBack = null;
   learn = { l, step: 0, nums: new Map(), n: 0 };
@@ -174,6 +180,7 @@ function openTerms(from) {
 const COURSE = {
   basics: ['바둑 기초', '한 수씩 직접 두며 규칙부터 익힙니다. 처음이라면 위에서부터 차례로 하세요.', BASICS],
   joseki: ['귀의 정석', '정석은 귀에서 양쪽이 손해 없이 두는 정해진 수순입니다. 흑이 되어 한 수씩 따라 두세요. 설명에서 밑줄 친 말을 누르면 그림과 뜻이 나옵니다.', JOSEKI],
+  tsumego: ['사활 문제', '돌이 사느냐 죽느냐를 읽는 연습입니다. 흑으로 두어 백을 잡거나 흑을 살리세요. 백은 가장 끈질긴 수로 받습니다.', PROBLEMS],
 };
 const words = (s) => (s ? s.split(' ') : []);
 const taught = () => (store.done ||= {});
@@ -181,7 +188,64 @@ function setTab(t) {
   token++; tab = t; learn = null; glossary = false; comeBack = null; phase = 'idle'; showHint = false; thinking = false; cursor = null; talk = '';
   human = store.color; game = new Game(store.size); draw();
 }
+// ---- 사활 ----
+function startProblem(l) {
+  token++; phase = 'learn'; showHint = false; cursor = null; talk = ''; human = 1; thinking = false;
+  learn = { l, step: 0, nums: new Map(), n: 0, path: [], node: l.tree, last: null, msg: problemText(l), board: setup(19, l.b, l.w), hint: false, clear: false, bad: false, wait: false, failed: false, undo: null };
+  game = { size: 19, board: learn.board, moves: [], turn: 1 };
+}
+/** 흑의 수를 두고 백이 받는다. now: 기다리지 않고 바로 (다시 열었을 때) */
+function tryMove(m, now = false) {
+  const L = learn, v = L.node[m], l = L.l;
+  if (v === undefined) return;
+  const t = ++token;
+  L.undo = { board: L.board.clone(), nums: new Map(L.nums), n: L.n, last: L.last, msg: L.msg };
+  L.path.push(m); L.hint = L.bad = false;
+  lay(toName(m), 1);
+  const later = (fn) => {
+    if (now) return fn();
+    L.wait = true; draw();
+    setTimeout(() => { if (t === token) { L.wait = false; fn(); draw(); } }, 600);
+  };
+  const white = (k) => {
+    L.board.turn = 2;
+    if (k && L.board.legal(L.board.pt(at(toName(k), 19)))) lay(toName(k), 2);
+    L.board.turn = 1;
+  };
+  if (v === 1) {
+    L.clear = true; markDone();
+    L.msg = l.kill ? '정답입니다. 백은 어떻게 두어도 살 수 없습니다.' : '정답입니다. 백이 어떻게 두어도 흑은 삽니다.';
+    if (!now) draw();
+  } else if (typeof v === 'string') {
+    L.failed = true;
+    later(() => {
+      const reply = v.replace('?', '');
+      white(reply); L.bad = true;
+      L.msg = (v.endsWith('?') ? `이 수는 패가 됩니다. 패 없이 ${l.kill ? '잡는' : '사는'} 수가 있습니다.`
+        : `${reply ? `백 ${L.n}의 응수로` : '백이 다른 곳에 두어도'} ${l.kill ? '백이 삽니다.' : '흑이 잡힙니다.'}`) + ' 무르고 다시 찾아보세요.';
+    });
+  } else later(() => {
+    white(v[0]); L.node = v[1];
+    L.msg = l.kill ? '좋은 수입니다. 백이 버팁니다. 끝까지 잡으세요.' : '좋은 수입니다. 백이 계속 노립니다. 끝까지 살리세요.';
+  });
+}
+function takeBack() {
+  const L = learn, u = L.undo;
+  token++; L.path.pop();
+  Object.assign(L, u, { failed: false, bad: false, wait: false, undo: null });
+  game.board = L.board; L.board.turn = 1;
+  draw();
+}
+function tapProblem(i) {
+  const L = learn, b = L.board, m = toKey(i);
+  if (L.clear || L.wait || L.failed || b.color[b.pt(i)]) return;
+  const legal = b.legal(b.pt(i));
+  if (legal && L.node[m] !== undefined) return tryMove(m);
+  L.msg = legal ? '벽 바깥입니다. 둘러싸인 안쪽에서 수를 찾으세요.' : '여기는 둘 수 없는 자리입니다.';
+  draw();
+}
 function openLesson(l) {
+  if (l.problem) { startProblem(l); draw(); if (innerWidth <= 820) scrollTo({ top: 0 }); return; }
   token++; phase = 'learn'; showHint = false; cursor = null; talk = ''; human = 1; thinking = false;
   learn = { l, step: 0, nums: new Map(), n: 0 };
   loadStep(); draw();
@@ -204,6 +268,7 @@ function loadStep() {
 function markDone() { taught()[learn.l.id] = true; save(); }
 function stepOn() { learn.step++; loadStep(); draw(); }
 function answer(i) {
+  if (learn.l.problem) return tapProblem(i);
   const L = learn, s = L.l.steps[L.step], b = L.board;
   if (L.clear || b.color[b.pt(i)]) return;
   if (!words(s.play).some((m) => at(m, L.l.size) === i)) {
@@ -227,7 +292,24 @@ function drawCourse() {
   $('course').hidden = !c || glossary || phase === 'play' || phase === 'score';
   if (!c) return;
   $('courseTitle').textContent = c[0]; $('courseIntro').textContent = c[1]; $('courseIntro').hidden = !!learn;
+  $('toTerms').hidden = tab === 'tsumego';
   $('toTerms').textContent = tab === 'joseki' ? '모르는 용어 찾아보기' : '바둑 용어 그림 사전';
+  if (tab === 'tsumego') {
+    $('lessons').replaceChildren(...LEVEL_NAMES.flatMap((lv, k) => {
+      const list = PROBLEMS.filter((p) => p.level === k), h = document.createElement('li'), li = document.createElement('li'), n = document.createElement('span');
+      h.className = 'group'; h.textContent = lv; h.append(n);
+      n.textContent = `${LEVEL_NOTES[k]}. ${list.filter((p) => taught()[p.id]).length}/${list.length} 해결`;
+      li.className = 'grid';
+      li.append(...list.map((p) => {
+        const ok = taught()[p.id], e = btn(p.no, () => openLesson(p), ok ? 'done' : '');
+        e.setAttribute('aria-label', p.title + (ok ? ', 해결함' : ''));
+        if (learn && learn.l === p) e.setAttribute('aria-current', 'true');
+        return e;
+      }));
+      return [h, li];
+    }));
+    return;
+  }
   let group = '';
   $('lessons').replaceChildren(...c[2].flatMap((l) => {
     const li = document.createElement('li'), e = btn(l.title, () => openLesson(l));
@@ -242,6 +324,13 @@ function drawCourse() {
 }
 function learnActions(act) {
   const L = learn, s = L.l.steps[L.step], all = COURSE[tab][2], nextL = all[all.indexOf(L.l) + 1];
+  if (L.l.problem) {
+    if (L.clear) act.append(nextL ? btn('다음 문제', () => openLesson(nextL), 'primary') : btn('대국하러 가기', () => setTab('play'), 'primary'));
+    else if (L.failed) act.append(btn('무르기', takeBack, 'primary', L.wait));
+    else act.append(btn('힌트', () => { L.hint = true; draw(); }, '', L.hint || L.wait));
+    act.append(btn('처음부터', () => openLesson(L.l)), btn('목록', () => setTab(tab)));
+    return;
+  }
   if (!L.clear) act.append(btn('힌트', () => { L.hint = true; draw(); }, '', L.hint));
   else if (L.step < L.l.steps.length - 1) { if (!s.auto) act.append(btn('다음', () => { token++; if (s.post && L.last !== at(s.post, L.l.size)) lay(s.post, 2); stepOn(); }, 'primary')); }
   else act.append(nextL ? btn('다음 과정', () => openLesson(nextL), 'primary') : btn(tab === 'basics' ? '정석 배우기' : '대국하러 가기', () => setTab(tab === 'basics' ? 'joseki' : 'play'), 'primary'));
@@ -329,6 +418,7 @@ const name = (i, N) => COLS[i % N] + (N - ((i / N) | 0));
 const MARGIN = 0.85;
 // 화면에 보이는 정사각 영역. 정석은 19줄 판의 왼쪽 아래 귀만 보여준다.
 function area() {
+  if (phase === 'learn' && learn.l.view) return { ...learn.l.view, v: learn.l.view.n - 1 + 2 * MARGIN };
   const n = (phase === 'learn' && learn.l.corner) || game.size;
   return { n, x: 0, y: game.size - n, v: n - 1 + 2 * MARGIN };
 }
@@ -354,7 +444,12 @@ function drawBoard() {
     }
     if (owner && owner[i] && (!c || gone)) s += `<rect x="${x - 0.14}" y="${y - 0.14}" width=".28" height=".28" fill="${owner[i] === 1 ? '#15191a' : '#fbfaf5'}"/>`;
   }
-  if (st) for (const m of words(st.mark).concat(learn.hint ? words(st.play) : [])) {
+  if (st && learn.l.problem) for (const m of learn.l.target) {
+    const i = at(m, N), x = i % N, y = (i / N) | 0, c = b.color[b.pt(i)];
+    if (c === (learn.l.kill ? 2 : 1) && !learn.nums.has(i)) s += `<path d="M${x} ${y - 0.26}l.23 .4h-.46z" fill="none" stroke="${c === 1 ? '#fff' : '#8c2f4b'}" stroke-width=".07"/>`;
+  }
+  const hints = !st || !learn.hint ? [] : learn.l.problem ? rightMoves(learn.node).slice(0, 1).map(toName) : words(st.play);
+  if (st) for (const m of words(st.mark).concat(hints)) {
     const i = at(m, N);
     if (!b.color[b.pt(i)]) s += `<circle cx="${i % N}" cy="${(i / N) | 0}" r=".3" fill="none" stroke="#8c2f4b" stroke-width=".1"/>`;
   }
@@ -369,7 +464,7 @@ function drawBoard() {
   }
   if (cursor !== null) s += `<rect x="${(cursor % N) - 0.46}" y="${((cursor / N) | 0) - 0.46}" width=".92" height=".92" fill="none" stroke="#8c2f4b" stroke-width=".07"/>`;
   svg.innerHTML = s;
-  svg.classList.toggle('mine', (phase === 'play' && !thinking && game.turn === human) || phase === 'score' || (st && !learn.clear));
+  svg.classList.toggle('mine', (phase === 'play' && !thinking && game.turn === human) || phase === 'score' || (st && !learn.clear && !learn.failed && !learn.wait));
 }
 function btn(label, fn, cls = '', off = false) {
   const e = document.createElement('button');
@@ -461,7 +556,7 @@ $('board').addEventListener('keydown', (e) => {
   const N = game.size, A = area(), D = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
   if (D) {
     e.preventDefault();
-    if (cursor === null) cursor = (N * N - 1) / 2;
+    if (cursor === null) cursor = (A.y + (A.n >> 1)) * N + A.x + (A.n >> 1);
     else cursor = Math.max(A.y, Math.min(A.y + A.n - 1, ((cursor / N) | 0) + D[1])) * N + Math.max(A.x, Math.min(A.x + A.n - 1, (cursor % N) + D[0]));
     drawBoard();
   } else if ((e.key === 'Enter' || e.key === ' ') && cursor !== null) { e.preventDefault(); tap(cursor); }

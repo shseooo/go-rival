@@ -44,6 +44,8 @@ export const TERMS = [
   { group: '돌을 잡는 말', id: 'liberty', term: '활로', find: '활로', b: 'D4', mark: 'D5 D3 C4 E4', def: '돌에서 선을 따라 바로 이어진 빈 자리입니다. 모두 막히면 잡힙니다.' },
   { id: 'atari', term: '단수', find: '단수', b: 'D5 C4 E4', w: 'D4', f: 'D4', mark: 'D3', def: '활로가 하나만 남은 상태입니다. 다음 수에 잡힐 수 있습니다.' },
   { id: 'eye', term: '눈', b: 'A2 B2 C2 D2 D1 B1', mark: 'A1 C1', def: '내 돌로 완전히 둘러싼 빈 자리입니다. 떨어진 눈이 두 개 있으면 잡히지 않습니다.' },
+  { id: 'ko', term: '패', find: '(?<![가-힣])패(?=[가를 ])', b: 'C4 D5 D3', w: 'E5 F4 E3 D4', f: 'D4', mark: 'E4', def: '서로 한 점씩 번갈아 따낼 수 있는 모양입니다. 흑이 동그라미에 두어 따내면, 백은 다른 곳에 한 수 둔 뒤에야 되따낼 수 있습니다. 결과가 확실하지 않아, 사활에서는 패 없이 해결하는 수가 더 좋습니다.' },
+  { id: 'lifedeath', term: '사활', find: '사활', def: '둘러싸인 돌이 두 눈을 만들어 사느냐, 만들지 못해 잡히느냐의 문제입니다.' },
 ];
 
 const RE = new RegExp(TERMS.filter((t) => t.find).sort((a, b) => b.term.length - a.term.length).map((t) => `(?<${t.id}>${t.find})`).join('|'), 'g');
