@@ -18,7 +18,7 @@ enum { E = 0, B = 1, W = 2, X = 3, O = 4 }; // X: 판 끝, O: 바깥
 static int WD, HT, S;
 static int NB[4];
 static u64 Z[512][3], ZT;
-static const long LIMIT = 25000;
+static const long LIMIT = 8000;
 struct St { uint8_t c[256]; };
 struct Give {};
 
@@ -96,7 +96,7 @@ int main(int ac, char** av) {
     const int GW = 13, GH = 8; Prob P; P.kill = R(2); P.name = string(av[1]) + "-" + to_string(no);
     char D = P.kill ? 'o' : 'x', A = P.kill ? 'x' : 'o';
     vector<string> g(GH, string(GW, '.')), a(GH, string(GW, '.'));
-    int side = R(4) == 0, size = 5 + R(7), sx = side ? 5 + R(2) : R(2), sy = 0; a[sy][sx] = 'r';
+    int side = R(4) == 0, size = 6 + R(4), sx = side ? 5 + R(2) : R(2), sy = 0; a[sy][sx] = 'r';
     for (int n = 1, t = 0; n < size && t < 900; t++) { int x = R(GW), y = R(4); if (R(3) < y) continue; if (a[y][x] == 'r' || x > (side ? 9 : 6) || (side && x < 3)) continue;
       bool adj = (x && a[y][x - 1] == 'r') || (x + 1 < GW && a[y][x + 1] == 'r') || (y && a[y - 1][x] == 'r') || a[y + 1][x] == 'r'; if (adj) { a[y][x] = 'r'; n++; } }
     auto near = [&](int x, int y, const char* set, bool dia) { for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) { if ((!i && !j) || (!dia && i && j)) continue; int X1 = x + i, Y1 = y + j; if (X1 >= 0 && Y1 >= 0 && X1 < GW && Y1 < GH && strchr(set, a[Y1][X1])) return true; } return false; };
@@ -104,7 +104,7 @@ int main(int ac, char** av) {
     for (auto& c : ring) a[c.second][c.first] = R(9) == 0 ? 'A' : 'D';
     vector<pair<int,int>> out; for (int y = 0; y < GH; y++) for (int x = 0; x < GW; x++) if (a[y][x] == '.' && (near(x, y, "D", false) || (near(x, y, "D", true) && R(3)))) out.push_back({x, y});
     for (auto& c : out) a[c.second][c.first] = 'A';
-    int ia = R(4), id2 = R(3);
+    int ia = 1 + R(4), id2 = 1 + R(3);
     for (int y = 0; y < GH; y++) for (int x = 0; x < GW; x++) g[y][x] = a[y][x] == 'D' ? D : a[y][x] == 'A' ? A : '.';
     for (int t = 0; t < 40 && (ia || id2); t++) { int x = R(GW), y = R(4); if (a[y][x] != 'r' || g[y][x] != '.') continue; if (ia) { g[y][x] = A; ia--; } else { g[y][x] = D; id2--; } }
     P.g = g; string key = P.kill ? "k" : "l"; for (auto& l : g) key += l; if (!had.insert(key).second) continue;
