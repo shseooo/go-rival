@@ -245,11 +245,11 @@ function tapProblem(i) {
   draw();
 }
 function openLesson(l) {
-  if (l.problem) { startProblem(l); draw(); if (innerWidth <= 820) scrollTo({ top: 0 }); return; }
+  if (l.problem) { startProblem(l); draw(); scrollTo({ top: 0 }); return; }
   token++; phase = 'learn'; showHint = false; cursor = null; talk = ''; human = 1; thinking = false;
   learn = { l, step: 0, nums: new Map(), n: 0 };
   loadStep(); draw();
-  if (innerWidth <= 820) scrollTo({ top: 0 });
+  scrollTo({ top: 0 });
 }
 function lay(m, color) {
   put(learn.board, m, color);
